@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Midnight Pool</title>
+<meta name="claude:search" content="Midnight Pool is a 3D pool (billiards) scene in a quiet night club. It shows a table with brass pockets, racked balls, three lamps, brick walls and a pink neon sign.">
+<link href="https://fonts.googleapis.com/css2?family=Tilt+Neon&family=DM+Sans&display=swap" rel="stylesheet">
+<style>
+  :root { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); color-scheme: dark; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0B0B10; }
+  canvas { display: block; }
+  #hint { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px)); text-align: center; color: #F3EADB; font: 15px 'DM Sans', sans-serif; pointer-events: none; }
+  canvas { touch-action: none; user-select: none; -webkit-user-select: none; }
+  #spin { position: fixed; left: 16px; bottom: calc(48px + env(safe-area-inset-bottom, 0px)); width: 84px; height: 84px; border-radius: 50%; cursor: crosshair; box-shadow: 0 6px 18px #000; transition: box-shadow .2s; }
+  #spin:hover { box-shadow: 0 0 16px #FF3D9A; }
+  #power { position: fixed; right: 16px; bottom: calc(48px + env(safe-area-inset-bottom, 0px)); width: 16px; height: 160px; background: #2E1A12; border: 1px solid #FFC978; border-radius: 8px; overflow: hidden; }
+  #power i { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: #FF3D9A; }
+  .player { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 12px; min-width: 120px; padding: 8px 12px; border-radius: 10px; background: #2E1A12E6; border: 1px solid #6E3328; color: #F3EADB; font: 14px 'DM Sans', sans-serif; transition: box-shadow .3s, border-color .3s; }
+  #p1 { left: auto; right: 12px; text-align: right; }
+  .player b { display: block; font-size: 16px; }
+  .player.turn { border-color: #FF3D9A; box-shadow: 0 0 16px #FF3D9A88; }
+  .player i { display: inline-block; width: 10px; height: 10px; margin: 4px 1px 0; border-radius: 50%; }
+  #end { position: fixed; inset: 0; display: none; place-content: center; justify-items: center; gap: 20px; background: #0B0B10CC; text-align: center; color: #F3EADB; }
+  #end h1 { margin: 0; font: 400 44px 'Tilt Neon', cursive; text-shadow: 0 0 18px #FF3D9A; }
+  #end p { margin: 0; font: 16px 'DM Sans', sans-serif; }
+  #end button { font: 16px 'DM Sans', sans-serif; padding: 12px 24px; border: 1px solid #FF3D9A; border-radius: 8px; background: #2E1A12; color: #F3EADB; cursor: pointer; transition: transform .2s, box-shadow .2s; }
+  #end button:hover { transform: translateY(-2px); box-shadow: 0 0 14px #FF3D9A; }
+  #bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(46px + env(safe-area-inset-bottom, 0px)); display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: max-content; max-width: calc(100% - 220px); }
+  #bar button, #bar select { font: 14px 'DM Sans', sans-serif; padding: 8px 14px; border-radius: 8px; border: 1px solid #6E3328; background: #2E1A12; color: #F3EADB; cursor: pointer; transition: transform .2s, box-shadow .2s; }
+  #bar button:hover, #bar select:hover { transform: translateY(-2px); box-shadow: 0 0 12px #FF3D9A; }
+  #end { z-index: 2; }
+  button:focus-visible, select:focus-visible { outline: 2px solid #FFC978; outline-offset: 2px; }
+  @media (max-width: 600px) {
+    body > canvas:not(#spin) { position: fixed; top: 80px; left: 0; }
+    #bar { flex-direction: column; bottom: calc(48px + env(safe-area-inset-bottom, 0px)); }
+    #bar button, #bar select { padding: 6px 12px; }
+    #power { height: 90px; }
+  }
+  #error { color: #F3EADB; font: 16px sans-serif; padding: 24px; }
+</style>
+</head>
+<body>
+<div class="player" id="p0"></div><div class="player" id="p1"></div>
+<p id="hint">You break. Hold the table or Space, release to shoot.</p>
+<canvas id="spin" width="200" height="200" aria-label="Cue ball spin: click where the cue hits"></canvas>
+<div id="power" aria-label="Power"><i></i></div>
+<div id="bar">
+<select id="level" aria-label="Difficulty"><option value="0.05">Easy</option><option value="0.015" selected>Normal</option><option value="0.003">Hard</option></select>
+<button id="view">Top view</button><button id="mute">Sound on</button></div>
+<div id="end"><h1></h1><p></p><button onclick="location.reload()">Play again</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ---------- Setup ----------
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+} catch (e) {
+  document.body.innerHTML = '<p id="error">The 3D view could not start. Check your internet connection, or try another browser.</p>';
+  throw e;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#0B0B10');
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
+
+// ---------- Helpers ----------
+const color = hex => new THREE.Color(hex).convertSRGBToLinear();
+const mat = (hex, rough = 0.7, metal = 0) =>
+  new THREE.MeshStandardMaterial({ color: color(hex), roughness: rough, metalness: metal });
+
+function add(geometry, material, x = 0, y = 0, z = 0) {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = mesh.receiveShadow = true;
+  scene.add(mesh);
+  return mesh;
+}
+
+// Draw on a hidden 2D canvas and use the picture as a texture
+function canvasTexture(w, h, draw) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.encoding = THREE.sRGBEncoding;
+  t.anisotropy = 8;
+  return t;
+}
+
+// Turn a flat 2D shape into a solid piece whose top is at height "top"
+function slab(shape, depth, top, material) {
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 24 });
+  g.rotateX(Math.PI / 2);
+  return add(g, material, 0, top, 0);
+}
+
+// ---------- Table (playing area is 20 x 10) ----------
+const cloth = mat('#0F6B4A', 0.95);
+const cushionMat = mat('#0C5A3E', 0.9);
+const wood = mat('#3A1F13', 0.3);
+const brass = mat('#C9A24B', 0.3, 0.8);
+
+const bed = add(new THREE.PlaneGeometry(21.6, 11.9), cloth);
+bed.rotation.x = -Math.PI / 2;
+add(new THREE.BoxGeometry(22.4, 1.2, 12.4), wood, 0, -0.62, 0);
+for (const x of [-9.5, 9.5]) for (const z of [-4.8, 4.8])
+  add(new THREE.CylinderGeometry(0.7, 0.45, 5, 24), wood, x, -3.5, z);
+
+// The 6 pockets: centre, size, and the start/end angle of the cut in the rail
+const P = Math.PI, a = Math.asin(0.2 / 0.65), b = Math.asin(0.05 / 0.55);
+const pockets = [   // in order around the table
+  [-10.15, -5.15, 0.65, P / 2 + a, 2 * P - a],
+  [0, -5.4, 0.55, P - b, 2 * P + b],
+  [10.15, -5.15, 0.65, -P + a, P / 2 - a],
+  [10.15, 5.15, 0.65, -P / 2 + a, P - a],
+  [0, 5.4, 0.55, -b, P + b],
+  [-10.15, 5.15, 0.65, a, 1.5 * P - a]
+];
+
+// Wooden rails: a rounded frame with a bite taken out at each pocket
+const rail = new THREE.Shape();
+const W = 11.4, H = 6.4, R = 0.7;
+rail.moveTo(-W + R, -H);
+rail.lineTo(W - R, -H); rail.quadraticCurveTo(W, -H, W, -H + R);
+rail.lineTo(W, H - R);  rail.quadraticCurveTo(W, H, W - R, H);
+rail.lineTo(-W + R, H); rail.quadraticCurveTo(-W, H, -W, H - R);
+rail.lineTo(-W, -H + R); rail.quadraticCurveTo(-W, -H, -W + R, -H);
+const inner = new THREE.Path();
+pockets.forEach(([x, z, r, from, to], i) => {
+  inner.absarc(x, z, r, from, to, false);
+  if (i === 5) inner.closePath();
+});
+rail.holes.push(inner);
+slab(rail, 0.6, 0.5, wood);
+
+// Pocket holes and brass rings
+const black = new THREE.MeshBasicMaterial({ color: 0x000000 });
+for (const [x, z, r, from, to] of pockets) {
+  const hole = add(new THREE.CircleGeometry(r, 32), black, x, 0.006, z);
+  hole.rotation.x = -P / 2;
+  const ring = add(new THREE.TorusGeometry(r, 0.09, 12, 48, to - from), brass, x, 0.52, z);
+  ring.rotation.set(P / 2, 0, from);
+}
+
+// Small brass sight dots on the rails
+const dot = new THREE.CylinderGeometry(0.07, 0.07, 0.02, 12);
+for (const x of [-7.5, -5, -2.5, 2.5, 5, 7.5]) for (const z of [-5.9, 5.9]) add(dot, brass, x, 0.51, z);
+for (const z of [-2.5, 0, 2.5]) for (const x of [-10.9, 10.9]) add(dot, brass, x, 0.51, z);
+
+// Six cushions (the angled ends make the pocket mouths)
+function cushion(points) {
+  const s = new THREE.Shape(points.map(p => new THREE.Vector2(p[0], p[1])));
+  slab(s, 0.4, 0.4, cushionMat);
+}
+for (const sz of [-1, 1]) for (const sx of [-1, 1])
+  cushion([[sx * 0.55, sz * 5.35], [sx * 9.53, sz * 5.35], [sx * 9.25, sz * 5], [sx * 0.8, sz * 5]]);
+for (const sx of [-1, 1])
+  cushion([[sx * 10.35, -4.53], [sx * 10.35, 4.53], [sx * 10, 4.25], [sx * 10, -4.25]]);
+
+// ---------- Balls ----------
+const BALL = 0.27;
+const colours = ['#E8B317', '#1747A6', '#C4232B', '#5B2A86', '#E4661B', '#13713F', '#7A1F24'];
+const ballGeometry = new THREE.SphereGeometry(BALL, 48, 32);
+
+const balls = [];
+function ball(n, x, z) {
+  const texture = canvasTexture(512, 256, g => {
+    const main = n === 0 ? '#F5F0E1' : n === 8 ? '#111111' : colours[(n - 1) % 8];
+    g.fillStyle = n > 8 ? '#F5F0E1' : main;
+    g.fillRect(0, 0, 512, 256);
+    if (n > 8) { g.fillStyle = main; g.fillRect(0, 62, 512, 132); }
+    if (n === 0) return;
+    for (const cx of [128, 384]) {          // number printed on two sides
+      g.fillStyle = '#F5F0E1';
+      g.beginPath(); g.arc(cx, 128, 44, 0, 7); g.fill();
+      g.fillStyle = '#111';
+      g.font = 'bold 52px Arial';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(n, cx, 131);
+    }
+  });
+  const m = add(ballGeometry, new THREE.MeshStandardMaterial({ map: texture, roughness: 0.15 }), x, BALL, z);
+  m.rotation.set(-P / 2 + (Math.random() - 0.5) * 0.5, 0, (Math.random() - 0.5) * 0.8);
+  // vx, vz = speed across the cloth. rx, rz = roll (the speed the spin alone would give)
+  balls.push({ n, mesh: m, x, z, vx: 0, vz: 0, rx: 0, rz: 0, side: 0, potted: false });
+}
+
+// Triangle rack: 8 in the middle, one solid and one stripe in the back corners
+const rack = [[1], [11, 5], [2, 8, 10], [9, 7, 14, 4], [6, 15, 13, 3, 12]];
+const gap = BALL * 2.01;
+rack.forEach((row, i) => row.forEach((n, j) =>
+  ball(n, 5 + i * gap * 0.866, (j - i / 2) * gap)));
+ball(0, -5, 0);   // cue ball
+
+// ---------- The club room ----------
+const floor = add(new THREE.PlaneGeometry(60, 50), mat('#1D110C', 0.6), 0, -6, 0);
+floor.rotation.x = -P / 2;
+
+const bricks = canvasTexture(512, 512, g => {
+  g.fillStyle = '#2A1B17'; g.fillRect(0, 0, 512, 512);
+  for (let row = 0; row < 16; row++)
+    for (let x = -(row % 2) * 32; x < 512; x += 64) {
+      g.fillStyle = `hsl(10, 45%, ${24 + Math.random() * 10}%)`;
+      g.fillRect(x + 2, row * 32 + 2, 60, 28);
+    }
+});
+bricks.wrapS = bricks.wrapT = THREE.RepeatWrapping;
+bricks.repeat.set(6, 3);
+const brickMat = new THREE.MeshStandardMaterial({ map: bricks, roughness: 1 });
+add(new THREE.PlaneGeometry(50, 24), brickMat, 0, 6, -14);
+for (const sx of [-1, 1]) {
+  const side = add(new THREE.PlaneGeometry(50, 24), brickMat, sx * 22, 6, 0);
+  side.rotation.y = -sx * P / 2;
+}
+add(new THREE.BoxGeometry(44, 4, 0.4), wood, 0, -4, -13.8);   // wood panelling
+
+// Neon sign (it glows, but gives no light to the room)
+function makeSign() {
+  const texture = canvasTexture(1024, 320, g => {
+    g.font = '150px "Tilt Neon", cursive';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.shadowColor = '#FF3D9A';
+    g.fillStyle = g.strokeStyle = '#FF3D9A';
+    for (const blur of [70, 40, 18]) { g.shadowBlur = blur; g.fillText('Midnight Pool', 512, 160); }
+    g.shadowBlur = 6;
+    g.fillStyle = '#FFE3F1';
+    g.fillText('Midnight Pool', 512, 160);
+    g.lineWidth = 7; g.shadowBlur = 25;
+    g.strokeRect(50, 45, 924, 230);
+  });
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(13, 4.06),
+    new THREE.MeshBasicMaterial({ map: texture, transparent: true }));
+  sign.position.set(0, 0.4, -13.5);
+  scene.add(sign);
+  reflect();
+}
+
+// ---------- Three lamps: the only light in the room ----------
+const shadeMat = mat('#123528', 0.35, 0.4);
+shadeMat.side = THREE.DoubleSide;
+const glow = new THREE.MeshBasicMaterial({ color: '#FFE2B0' });
+const lamps = [];
+for (const x of [-6.5, 0, 6.5]) {
+  const shade = add(new THREE.CylinderGeometry(0.35, 1.3, 1, 32, 1, true), shadeMat, x, 7.8, 0);
+  const bulb = add(new THREE.CircleGeometry(1.1, 32), glow, x, 7.35, 0);
+  bulb.rotation.x = P / 2;
+  shade.castShadow = bulb.castShadow = false;
+  const cord = add(new THREE.CylinderGeometry(0.04, 0.04, 10), brass, x, 13.3, 0);
+  cord.castShadow = false;
+  lamps.push(shade, bulb, cord);
+
+  const spot = new THREE.SpotLight(color('#FFC978'), 0.85, 30, 1.05, 0.6, 1);
+  spot.position.set(x, 7.3, 0);
+  spot.target.position.set(x, 0, 0);
+  spot.castShadow = true;
+  spot.shadow.mapSize.set(1024, 1024);
+  spot.shadow.bias = -0.0005;
+  scene.add(spot, spot.target);
+
+  const spill = new THREE.PointLight(color('#FFC978'), 0.3, 45, 1);  // soft spill onto the walls
+  spill.position.set(x, 7, 0);
+  scene.add(spill);
+}
+
+// ---------- Draw, and keep the table in view on any screen ----------
+function draw() { renderer.render(scene, camera); }
+let topView = false;
+function resize() {
+  const narrow = window.innerWidth <= 600;
+  const w = window.innerWidth, h = window.innerHeight - (narrow ? 250 : 0);
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  const tall = camera.aspect < 1;
+  if (topView) {
+    const tan = Math.tan(20 * Math.PI / 180);
+    const [hw, hh] = tall ? [7, 12] : [13, 9.5];
+    camera.up.set(tall ? 1 : 0, 0, tall ? 0 : -1);
+    camera.position.set(0, Math.max(hh / tan, hw / (tan * camera.aspect)), 0);
+    camera.lookAt(0, 0, 0);
+  } else {
+    const k = Math.max(1.08, 1.85 / camera.aspect);   // move back on narrow screens
+    camera.up.set(0, 1, 0);
+    camera.position.set(0, 14.5 * k, 18.5 * k - 0.5);
+    camera.lookAt(0, -0.5, -0.5);
+  }
+  for (const m of lamps) m.visible = !topView;
+  draw();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------- Sounds (made in code, no files) ----------
+let audio = null, muted = false;
+function wake() {
+  const A = window.AudioContext || window.webkitAudioContext;
+  if (!audio && A) audio = new A();
+  if (audio && audio.state === 'suspended') audio.resume();
+}
+addEventListener('pointerdown', wake);
+addEventListener('keydown', wake);
+function tone(freq, length, volume, type = 'sine', delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.currentTime + delay, o = audio.createOscillator(), g = audio.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(Math.max(0.001, Math.min(volume, 0.4)), t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + length);
+  o.connect(g).connect(audio.destination);
+  o.start(t); o.stop(t + length);
+}
+
+// ---------- Physics (1 unit is about 13 cm) ----------
+const STEPS = 10;            // small steps per frame
+const SLIDE = 15;            // strong friction while sliding
+const ROLLING = 0.9;         // weak friction while rolling
+const CUSHION = 0.78;        // share of speed a cushion gives back
+const BOUNCE = 0.95;         // ball against ball
+const TIP = 0.05;            // size of the pocket corner points
+
+// Cushion edges [x1, z1, x2, z2] and the corner points at the pocket mouths
+const edges = [], tips = [];
+function edgeSet(p) {        // jaw, nose, jaw
+  for (let i = 0; i < 3; i++) edges.push([...p[i], ...p[i + 1]]);
+  tips.push(p[1], p[2]);
+}
+for (const sz of [-1, 1]) for (const sx of [-1, 1])
+  edgeSet([[sx * 0.55, sz * 5.35], [sx * 0.8, sz * 5], [sx * 9.25, sz * 5], [sx * 9.53, sz * 5.35]]);
+for (const sx of [-1, 1])
+  edgeSet([[sx * 10.35, -4.53], [sx * 10, -4.25], [sx * 10, 4.25], [sx * 10.35, 4.53]]);
+
+function friction(q, dt) {
+  const sx = q.vx - q.rx, sz = q.vz - q.rz, slip = Math.hypot(sx, sz);
+  if (slip > 3.5 * SLIDE * dt) {           // sliding
+    const ux = sx / slip * SLIDE * dt, uz = sz / slip * SLIDE * dt;
+    q.vx -= ux; q.vz -= uz;
+    q.rx += 2.5 * ux; q.rz += 2.5 * uz;
+  } else {                                 // rolling: speed and roll match
+    const vx = (5 * q.vx + 2 * q.rx) / 7, vz = (5 * q.vz + 2 * q.rz) / 7;
+    const speed = Math.hypot(vx, vz);
+    const keep = speed > ROLLING * dt ? 1 - ROLLING * dt / speed : 0;
+    q.vx = q.rx = vx * keep;
+    q.vz = q.rz = vz * keep;
+  }
+}
+
+// Push the ball away from a point on a cushion and bounce it
+function bounceOff(q, px, pz, reach) {
+  const dx = q.x - px, dz = q.z - pz, d = Math.hypot(dx, dz);
+  if (d >= reach || d === 0) return;
+  const nx = dx / d, nz = dz / d;
+  q.x = px + nx * reach; q.z = pz + nz * reach;
+  const into = q.vx * nx + q.vz * nz;
+  if (into >= 0) return;
+  if (into < -0.8) tone(140, 0.09, -into / 70);
+  q.vx = (q.vx - 2 * into * nx) * CUSHION;
+  q.vz = (q.vz - 2 * into * nz) * CUSHION;
+  // side spin kicks the ball left or right along the cushion
+  q.vx += nz * 0.35 * q.side; q.vz -= nx * 0.35 * q.side;
+  q.side *= 0.5;
+  // the cushion also turns the roll around, so the rebound stays lively
+  const spin = q.rx * nx + q.rz * nz;
+  q.rx = (q.rx - 2 * spin * nx) * CUSHION;
+  q.rz = (q.rz - 2 * spin * nz) * CUSHION;
+}
+
+// Two balls hit: speed is passed on, roll stays with its own ball
+function collide(p, q) {
+  const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
+  if (d >= 2 * BALL || d === 0) return;
+  const nx = dx / d, nz = dz / d, push = (2 * BALL - d) / 2;
+  p.x -= nx * push; p.z -= nz * push;
+  q.x += nx * push; q.z += nz * push;
+  if (shot && shot.first === null) {
+    if (p === cueBall) shot.first = q.n;
+    else if (q === cueBall) shot.first = p.n;
+  }
+  const closing = (p.vx - q.vx) * nx + (p.vz - q.vz) * nz;
+  if (closing <= 0) return;
+  if (closing > 0.5) tone(2100, 0.05, closing / 60, 'triangle');
+  const j = closing * (1 + BOUNCE) / 2;
+  p.vx -= j * nx; p.vz -= j * nz;
+  q.vx += j * nx; q.vz += j * nz;
+}
+
+const axis = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+function step(dt) {
+  const live = balls.filter(q => !q.potted);
+  for (const q of live) {
+    friction(q, dt);
+    q.x += q.vx * dt; q.z += q.vz * dt;
+    q.side *= 1 - 0.3 * dt;
+    if (!(q.vx || q.vz || q.rx || q.rz)) q.side = 0;
+    q.mesh.rotateOnWorldAxis(up, q.side * dt / BALL);
+    const turn = Math.hypot(q.rx, q.rz);
+    if (turn > 0) q.mesh.rotateOnWorldAxis(axis.set(q.rz / turn, 0, -q.rx / turn), turn * dt / BALL);
+  }
+  for (let i = 0; i < live.length; i++)
+    for (let j = i + 1; j < live.length; j++) collide(live[i], live[j]);
+  for (const q of live) {
+    for (const [x1, z1, x2, z2] of edges) {
+      const ex = x2 - x1, ez = z2 - z1;
+      const t = ((q.x - x1) * ex + (q.z - z1) * ez) / (ex * ex + ez * ez);
+      if (t > 0 && t < 1) bounceOff(q, x1 + ex * t, z1 + ez * t, BALL);
+    }
+    for (const [x, z] of tips) bounceOff(q, x, z, BALL + TIP);
+    const inHole = pockets.some(([x, z, r]) => Math.hypot(q.x - x, q.z - z) < r);
+    if (inHole || Math.abs(q.x) > 10.4 || Math.abs(q.z) > 5.4) {
+      tone(95, 0.3, 0.35); tone(60, 0.35, 0.25, 'sine', 0.08);
+      q.potted = true; q.mesh.visible = false;
+      if (shot) shot.potted.push(q.n);
+      q.vx = q.vz = q.rx = q.rz = q.side = 0;
+    }
+  }
+}
+
+const moving = () => balls.some(q => q.vx || q.vz || q.rx || q.rz);
+
+// ---------- Reflections ----------
+const roomPhoto = new THREE.WebGLCubeRenderTarget(256, {
+  generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, encoding: THREE.sRGBEncoding });
+const cubeCamera = new THREE.CubeCamera(0.5, 100, roomPhoto);
+cubeCamera.position.set(0, 1, 0);
+scene.add(cubeCamera);
+function reflect() {
+  const hidden = scene.children.filter(o => o.visible &&
+    (o.isLine || o === stick || o === ghost || balls.some(q => q.mesh === o)));
+  const off = lamps.filter(m => !m.visible);
+  hidden.forEach(o => o.visible = false);
+  off.forEach(m => m.visible = true);
+  cubeCamera.update(renderer, scene);
+  hidden.forEach(o => o.visible = true);
+  off.forEach(m => m.visible = false);
+  for (const q of balls) Object.assign(q.mesh.material, { envMap: roomPhoto.texture, envMapIntensity: 0.6, roughness: 0.1, needsUpdate: true });
+}
+
+// ---------- Aiming, power and spin ----------
+const cueBall = balls.find(q => q.n === 0);
+let angle = 0, power = 0, charging = false, started = 0;
+const spin = { x: 0, y: 0 };     // where the cue hits: -0.7 to 0.7
+
+// Cue stick: it points along +x, with its tip at the group's centre
+const stick = new THREE.Group(), tilt = new THREE.Group();
+function part(r1, r2, length, start, material) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, length, 16), material);
+  m.rotation.z = -P / 2;
+  m.position.x = -start - length / 2;
+  m.castShadow = true;
+  tilt.add(m);
+}
+part(0.07, 0.07, 0.12, 0, mat('#2E5E9E'));
+part(0.075, 0.07, 0.15, 0.12, mat('#F3EADB', 0.4));
+part(0.11, 0.075, 6, 0.27, mat('#D9B98A', 0.3));
+part(0.14, 0.11, 3, 6.27, mat('#2E1A12', 0.3));
+tilt.rotation.z = -0.09;          // raise the butt over the rail
+stick.add(tilt);
+scene.add(stick);
+
+// Guide lines and ghost ball
+function guide(hex) {
+  const l = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: hex }));
+  l.frustumCulled = false;
+  scene.add(l);
+  return l;
+}
+const aimLine = guide('#F3EADB'), objectLine = guide('#FFC978'), cueLine = guide('#FF3D9A');
+const ghost = new THREE.Mesh(new THREE.RingGeometry(BALL - 0.04, BALL, 48),
+  new THREE.MeshBasicMaterial({ color: '#F3EADB' }));
+ghost.rotation.x = -P / 2;
+scene.add(ghost);
+const setLine = (l, x1, z1, x2, z2) => l.geometry.setFromPoints(
+  [new THREE.Vector3(x1, BALL, z1), new THREE.Vector3(x2, BALL, z2)]);
+
+function showAim() {
+  const show = !moving() && !placing && !over;
+  for (const o of [stick, aimLine, ghost, objectLine, cueLine]) o.visible = show;
+  if (!show) return;
+  const { x, z } = cueBall, dx = Math.cos(angle), dz = Math.sin(angle);
+  // distance to the cushion, then to the nearest ball in the way
+  let t = Math.min(
+    dx ? ((dx > 0 ? 10 - BALL : -10 + BALL) - x) / dx : 99,
+    dz ? ((dz > 0 ? 5 - BALL : -5 + BALL) - z) / dz : 99);
+  t = Math.max(t, 0);
+  let hit = null;
+  for (const q of balls) {
+    if (q === cueBall || q.potted) continue;
+    const along = (q.x - x) * dx + (q.z - z) * dz;
+    const off = (q.x - x) * dz - (q.z - z) * dx;
+    const room = 4 * BALL * BALL - off * off;
+    if (along <= 0 || room < 0) continue;
+    const d = along - Math.sqrt(room);
+    if (d < t) { t = d; hit = q; }
+  }
+  const gx = x + dx * t, gz = z + dz * t;
+  setLine(aimLine, x, z, gx, gz);
+  ghost.position.set(gx, BALL, gz);
+  aimLine.visible = ghost.visible = turn === 0;
+  objectLine.visible = cueLine.visible = !!hit && turn === 0;
+  if (hit) {
+    const nx = (hit.x - gx) / (2 * BALL), nz = (hit.z - gz) / (2 * BALL);
+    const full = dx * nx + dz * nz;          // 1 = straight hit, 0 = thin cut
+    setLine(objectLine, hit.x, hit.z, hit.x + nx * 2.5 * full, hit.z + nz * 2.5 * full);
+    // cue ball leaves sideways; top spin bends it forward, back spin pulls it back
+    const bend = (0.15 + spin.y) * full;
+    setLine(cueLine, gx, gz, gx + (dx - nx * full + dx * bend) * 1.8, gz + (dz - nz * full + dz * bend) * 1.8);
+  }
+  stick.position.set(x - dx * (BALL + 0.1 + power * 1.6), BALL, z - dz * (BALL + 0.1 + power * 1.6));
+  stick.rotation.y = -angle;
+}
+
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), point = new THREE.Vector3();
+const level = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BALL);
+function aim(e) {
+  if (turn === 1 || moving() || over) return false;
+  const r = renderer.domElement.getBoundingClientRect();
+  mouse.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2);
+  ray.setFromCamera(mouse, camera);
+  if (!ray.ray.intersectPlane(level, point)) return false;
+  if (placing) return place(point.x, point.z);
+  angle = Math.atan2(point.z - cueBall.z, point.x - cueBall.x);
+}
+function charge() {
+  if (turn === 1 || moving() || charging || placing || over) return;
+  charging = true;
+  started = performance.now();
+}
+function cancel() { charging = false; power = 0; }
+function shoot() {
+  if (!charging) return;
+  const speed = 4 + 51 * power;
+  cancel();
+  fire(speed);
+}
+function fire(speed) {
+  tone(700, 0.07, 0.2 + speed / 200, 'square');
+  shot = { first: null, potted: [], cleared: !!groups[turn] && !left(groups[turn]).length };
+  const q = cueBall;
+  q.vx = Math.cos(angle) * speed; q.vz = Math.sin(angle) * speed;
+  q.rx = q.vx * spin.y * 1.75; q.rz = q.vz * spin.y * 1.75;
+  q.side = spin.x * speed * 0.8;
+  spin.x = spin.y = 0; drawSpin();
+}
+
+const table = renderer.domElement;
+table.addEventListener('pointermove', aim);
+table.addEventListener('pointerdown', e => {
+  if (e.button || turn === 1) return;
+  table.setPointerCapture(e.pointerId);
+  if (placing) {
+    if (aim(e)) { placing = false; say('Aim and shoot.'); }
+    return;
+  }
+  aim(e); charge();
+});
+table.addEventListener('pointerup', shoot);
+table.addEventListener('pointercancel', cancel);
+window.addEventListener('keydown', e => { if (e.code === 'Space' && !e.target.closest('button, select')) { e.preventDefault(); if (!e.repeat) charge(); } });
+window.addEventListener('keyup', e => { if (e.code === 'Space') shoot(); });
+window.addEventListener('blur', cancel);
+
+// ---------- Turns and rules ----------
+let turn = 0, shot = null, placing = false, over = false;
+const groups = [null, null];                 // 'solids' or 'stripes'
+const names = ['You', 'Computer'];
+const groupOf = n => n > 0 && n < 8 ? 'solids' : n > 8 ? 'stripes' : null;
+const left = g => balls.filter(q => !q.potted && groupOf(q.n) === g);
+const say = text => document.getElementById('hint').textContent = text;
+
+function showScore() {
+  names.forEach((name, i) => {
+    const box = document.getElementById('p' + i), g = groups[i];
+    box.classList.toggle('turn', turn === i);
+    box.innerHTML = `<b>${name}</b>` + (!g ? 'Open table' : g[0].toUpperCase() + g.slice(1) + '<br>' +
+      (left(g).map(q => `<i style="background:${g === 'stripes'
+        ? `linear-gradient(#F5F0E1 25%,${colours[(q.n - 1) % 8]} 25% 75%,#F5F0E1 75%)`
+        : colours[q.n - 1]}" title="${q.n}"></i>`).join('') || 'Shoot the 8'));
+  });
+}
+
+function endShot() {
+  const { first, potted, cleared } = shot;
+  shot = null;
+  const mine = groups[turn];
+  let foul = '';
+  if (potted.includes(0)) foul = 'the white ball was potted';
+  else if (first === null) foul = 'no ball was hit';
+  else if (mine ? (cleared ? first !== 8 : groupOf(first) !== mine) : first === 8)
+    foul = 'the wrong ball was hit first';
+
+  if (potted.includes(8)) {
+    over = true;
+    const winner = cleared && !foul ? turn : 1 - turn;
+    document.querySelector('#end h1').textContent = winner === 0 ? 'You win' : 'Computer wins';
+    (winner === 0 ? [523, 659, 784, 1047] : [392, 330, 262]).forEach((f, i) => tone(f, 0.5, 0.25, 'triangle', 0.4 + i * 0.16));
+    document.querySelector('#end p').textContent = winner === turn
+      ? 'The 8 ball went in after the whole group.'
+      : names[turn] + (cleared ? ' fouled while potting the 8.' : ' potted the 8 too early.');
+    document.getElementById('end').style.display = 'grid';
+    showScore();
+    return;
+  }
+  const firstPot = potted.find(n => groupOf(n));
+  if (!foul && !mine && firstPot) {          // first ball potted picks the groups
+    groups[turn] = groupOf(firstPot);
+    groups[1 - turn] = groups[turn] === 'solids' ? 'stripes' : 'solids';
+  }
+  const again = !foul && potted.some(n => groupOf(n) === groups[turn]);
+  if (!again) turn = 1 - turn;
+  if (foul) {
+    placing = true;
+    if (cueBall.potted) {
+      let x = -5;
+      while (balls.some(q => q !== cueBall && !q.potted && Math.hypot(q.x - x, q.z) < 2 * BALL)) x -= 0.2;
+      Object.assign(cueBall, { x, z: 0, potted: false });
+      cueBall.mesh.position.set(x, BALL, 0);
+      cueBall.mesh.visible = true;
+    }
+    say(`Foul: ${foul}. ` + (turn === 0 ? 'Click or tap to place the white ball.' : 'The computer places the white ball.'));
+  } else say(turn === 0 ? (again ? 'Shoot again.' : 'Your turn.') : 'Computer is thinking.');
+  showScore();
+}
+
+// Move the white ball with ball in hand; returns false on a spot that is not free
+function place(x, z) {
+  x = Math.max(-10 + BALL, Math.min(10 - BALL, x));
+  z = Math.max(-5 + BALL, Math.min(5 - BALL, z));
+  if (pockets.some(([px, pz, r]) => Math.hypot(x - px, z - pz) < r) ||
+      balls.some(q => q !== cueBall && !q.potted && Math.hypot(q.x - x, q.z - z) < 2 * BALL)) return false;
+  cueBall.x = x; cueBall.z = z;
+  cueBall.mesh.position.set(x, BALL, z);
+  return true;
+}
+showScore();
+
+// ---------- Computer player ----------
+let thinking = false;
+const aimError = () => +document.getElementById('level').value;
+
+// Is the straight path free of other balls?
+function clear(x1, z1, x2, z2, skip) {
+  const ex = x2 - x1, ez = z2 - z1, len = ex * ex + ez * ez || 1;
+  return balls.every(q => {
+    if (q.potted || q === cueBall || q === skip) return true;
+    const t = Math.max(0, Math.min(1, ((q.x - x1) * ex + (q.z - z1) * ez) / len));
+    return Math.hypot(q.x - x1 - ex * t, q.z - z1 - ez * t) >= 2 * BALL;
+  });
+}
+function targets() {
+  const g = groups[1];
+  const list = !g ? balls.filter(q => !q.potted && groupOf(q.n)) : left(g);
+  return list.length ? list : balls.filter(q => q.n === 8);
+}
+const holes = [[-10, -5], [0, -5.15], [10, -5], [10, 5], [0, 5.15], [-10, 5]];
+
+// All ball-and-pocket choices with a free path, with the spot the white must reach
+function choices() {
+  const list = [];
+  for (const q of targets()) for (const [px, pz] of holes) {
+    const d = Math.hypot(px - q.x, pz - q.z), nx = (px - q.x) / d, nz = (pz - q.z) / d;
+    const gx = q.x - nx * 2 * BALL, gz = q.z - nz * 2 * BALL;
+    if (Math.abs(gx) <= 10 - BALL && Math.abs(gz) <= 5 - BALL && clear(q.x, q.z, px, pz, q))
+      list.push({ q, gx, gz, nx, nz, d });
+  }
+  return list;
+}
+function bestShot() {
+  let best = null;
+  for (const c of choices()) {
+    const d1 = Math.hypot(c.gx - cueBall.x, c.gz - cueBall.z) || 1;
+    const cut = ((c.gx - cueBall.x) * c.nx + (c.gz - cueBall.z) * c.nz) / d1;
+    if (cut < 0.25 || !clear(cueBall.x, cueBall.z, c.gx, c.gz, c.q)) continue;
+    const score = cut * cut / (3 + d1 + c.d);
+    if (!best || score > best.score)
+      best = { score, x: c.gx, z: c.gz, speed: Math.min(40, 8 + (d1 + c.d / (cut * cut)) * 0.8) };
+  }
+  if (best) return best;
+  const list = targets();      // no pot available: just hit a legal ball
+  const q = list.find(t => clear(cueBall.x, cueBall.z, t.x, t.z, t)) || list[0];
+  return { x: q.x, z: q.z, speed: 22 };
+}
+function computerPlace() {
+  for (const c of choices())
+    for (const back of [2, 3, 1.2]) {
+      const x = c.gx - c.nx * back, z = c.gz - c.nz * back;
+      if (Math.abs(x) <= 10 - BALL && Math.abs(z) <= 5 - BALL && clear(x, z, c.gx, c.gz, c.q) && place(x, z)) return;
+    }
+  for (let x = -5; x < 9; x += 0.3) if (place(x, 0)) return;
+}
+function computerTurn() {
+  thinking = true;
+  setTimeout(() => {
+    if (placing) { computerPlace(); placing = false; }
+    const shotPlan = bestShot();
+    angle = Math.atan2(shotPlan.z - cueBall.z, shotPlan.x - cueBall.x) + (Math.random() * 2 - 1) * aimError();
+    say('Computer is lining up.');
+    setTimeout(() => {
+      shot = { first: null, potted: [], cleared: !!groups[1] && !left(groups[1]).length };
+      spin.x = spin.y = 0; drawSpin();
+      power = 0;
+      fire(shotPlan.speed);
+      thinking = false;
+    }, 900);
+  }, 800);
+}
+
+const viewButton = document.getElementById('view'), muteButton = document.getElementById('mute');
+const levelList = document.getElementById('level');
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem('midnight-pool')) || {}; } catch (e) {}
+function save() {
+  try { localStorage.setItem('midnight-pool', JSON.stringify({ level: levelList.value, muted, topView })); } catch (e) {}
+}
+function labels() {
+  viewButton.textContent = topView ? 'Player view' : 'Top view';
+  muteButton.textContent = muted ? 'Sound off' : 'Sound on';
+}
+levelList.value = saved.level || '0.015';
+muted = !!saved.muted;
+topView = saved.topView ?? innerHeight > innerWidth;    // phones held upright start in top view
+labels(); resize();
+levelList.onchange = () => { save(); levelList.blur(); };
+viewButton.onclick = () => { topView = !topView; labels(); save(); viewButton.blur(); resize(); };
+muteButton.onclick = () => { muted = !muted; labels(); save(); muteButton.blur(); };
+
+// Keyboard: arrows aim or move the white ball, Enter places it, W A S D set spin
+addEventListener('keydown', e => {
+  if (over || e.target.closest('select')) return;
+  const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.code];
+  const nudge = { KeyA: [-1, 0], KeyD: [1, 0], KeyW: [0, 1], KeyS: [0, -1] }[e.code];
+  if (turn !== 0 || moving()) return;
+  if (arrow) {
+    e.preventDefault();
+    if (placing) {          // follow the screen directions, also in the turned top view
+      const [ax, ay] = topView && camera.aspect < 1 ? [-arrow[1], arrow[0]] : arrow;
+      place(cueBall.x + ax * 0.2, cueBall.z + ay * 0.2);
+    } else angle += (arrow[0] || arrow[1]) * (e.shiftKey ? 0.003 : 0.025);
+  } else if (nudge) {
+    spin.x += nudge[0] * 0.14; spin.y += nudge[1] * 0.14;
+    const k = Math.min(1, 0.7 / (Math.hypot(spin.x, spin.y) || 1));
+    spin.x *= k; spin.y *= k;
+    drawSpin();
+  } else if (e.code === 'Enter' && placing && !e.target.closest('button') && place(cueBall.x, cueBall.z)) {
+    placing = false; say('Aim and shoot.');
+  }
+});
+
+// The small white ball
+const pad = document.getElementById('spin');
+function drawSpin() {
+  const g = pad.getContext('2d');
+  const shine = g.createRadialGradient(75, 65, 10, 100, 100, 100);
+  shine.addColorStop(0, '#FFFFFF'); shine.addColorStop(1, '#BDB39F');
+  g.fillStyle = shine; g.fillRect(0, 0, 200, 200);
+  g.strokeStyle = '#0003'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(100, 15); g.lineTo(100, 185); g.moveTo(15, 100); g.lineTo(185, 100); g.stroke();
+  g.fillStyle = '#FF3D9A';
+  g.beginPath(); g.arc(100 + spin.x * 100, 100 - spin.y * 100, 13, 0, 7); g.fill();
+}
+function pickSpin(e) {
+  const r = pad.getBoundingClientRect();
+  let x = (e.clientX - r.left) / r.width * 2 - 1, y = 1 - (e.clientY - r.top) / r.height * 2;
+  const k = Math.min(1, 0.7 / (Math.hypot(x, y) || 1));
+  spin.x = x * k; spin.y = y * k;
+  drawSpin();
+}
+pad.addEventListener('pointerdown', e => { pad.setPointerCapture(e.pointerId); pickSpin(e); });
+pad.addEventListener('pointermove', e => { if (e.buttons) pickSpin(e); });
+drawSpin();
+const bar = document.querySelector('#power i');
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.max(0, Math.min((now - last) / 1000, 1 / 30));
+  last = now;
+  if (moving()) {
+    for (let i = 0; i < STEPS; i++) step(dt / STEPS);
+    for (const q of balls) q.mesh.position.set(q.x, BALL, q.z);
+  }
+  if (shot && !moving()) endShot();
+  if (turn === 1 && !over && !shot && !thinking && !moving()) computerTurn();
+  if (charging) {              // the power goes up and down
+    const t = ((now - started) / 1100) % 2;
+    power = Math.max(0, t < 1 ? t : 2 - t);
+  }
+  bar.style.height = power * 100 + '%';
+  showAim();
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Wait for the neon font before painting the sign
+document.fonts.load('150px "Tilt Neon"').then(makeSign, makeSign);
+</script>
+</body>
+</html>
